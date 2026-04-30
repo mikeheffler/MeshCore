@@ -31,6 +31,10 @@
 
 #include "icons.h"
 
+#ifdef GPS_COORD_FORMATS
+#include "../../src/helpers/coord_format.h"
+#endif
+
 class SplashScreen : public UIScreen {
   UITask* _task;
   unsigned long dismiss_after;
@@ -281,6 +285,7 @@ public:
       display.setColor(DisplayDriver::GREEN);
       display.drawXbm((display.width() - 32) / 2, 18, advert_icon, 32, 32);
       display.drawTextCentered(display.width() / 2, 64 - 11, "advert: " PRESS_LABEL);
+
 #if ENV_INCLUDE_GPS == 1
     } else if (_page == HomePage::GPS) {
       LocationProvider* nmea = sensors.getLocationProvider();
@@ -302,24 +307,49 @@ public:
         y = y + 12;
         display.drawTextLeftAlign(0, y, "Can't access GPS");
       } else {
-        strcpy(buf, nmea->isValid()?"fix":"no fix");
+        strcpy(buf, nmea->isValid() ? "fix" : "no fix");
         display.drawTextRightAlign(display.width()-1, y, buf);
         y = y + 12;
+#ifdef GPS_COORD_FORMATS
+        // sat + altitude (m and ft) on same row
+        display.drawTextLeftAlign(0, y, "sat");
+        sprintf(buf, "%d", nmea->satellitesCount());
+        display.drawTextLeftAlign(22, y, buf);
+        long alt_m = (long)(nmea->getAltitude() / 1000.0 + 0.5);
+        long alt_ft = (long)(nmea->getAltitude() / 1000.0 * 3.28084 + 0.5);
+        sprintf(buf, "%ldm %ldft", alt_m, alt_ft);
+        display.drawTextRightAlign(display.width()-1, y, buf);
+        y = y + 12;
+
+        // format label + coords on next row(s)
+        char pos_l1[COORD_LINE_BUF_SIZE], pos_l2[COORD_LINE_BUF_SIZE];
+        formatCoord(_node_prefs->gps_coord_format,
+                    nmea->getLatitude() / 1000000.0,
+                    nmea->getLongitude() / 1000000.0,
+                    pos_l1, pos_l2);
+        display.drawTextLeftAlign(0, y, coordFormatLabel(_node_prefs->gps_coord_format));
+        display.drawTextLeftAlign(28, y, pos_l1);
+        if (pos_l2[0] != 0) {
+          y = y + 10;
+          display.drawTextLeftAlign(28, y, pos_l2);
+        }
+#else
         display.drawTextLeftAlign(0, y, "sat");
         sprintf(buf, "%d", nmea->satellitesCount());
         display.drawTextRightAlign(display.width()-1, y, buf);
         y = y + 12;
         display.drawTextLeftAlign(0, y, "pos");
-        sprintf(buf, "%.4f %.4f", 
+        sprintf(buf, "%.4f %.4f",
           nmea->getLatitude()/1000000., nmea->getLongitude()/1000000.);
         display.drawTextRightAlign(display.width()-1, y, buf);
         y = y + 12;
         display.drawTextLeftAlign(0, y, "alt");
         sprintf(buf, "%.2f", nmea->getAltitude()/1000.);
         display.drawTextRightAlign(display.width()-1, y, buf);
-        y = y + 12;
+#endif
       }
 #endif
+
 #if UI_SENSORS_PAGE == 1
     } else if (_page == HomePage::SENSORS) {
       int y = 18;
@@ -434,6 +464,21 @@ public:
       }
       return true;
     }
+#if ENV_INCLUDE_GPS == 1 && defined(GPS_COORD_FORMATS)
+    if (_page == HomePage::GPS && (c == KEY_UP || c == KEY_DOWN)) {
+      uint8_t fmt = _node_prefs->gps_coord_format;
+      if (c == KEY_UP) {
+        fmt = (fmt + 1) % COORD_FMT_COUNT;
+      } else {
+        fmt = (fmt + COORD_FMT_COUNT - 1) % COORD_FMT_COUNT;
+      }
+      _node_prefs->gps_coord_format = fmt;
+      the_mesh.savePrefs();
+      _task->showAlert(coordFormatLabel(fmt), 800);
+      return true;
+    }
+#endif
+
 #if ENV_INCLUDE_GPS == 1
     if (c == KEY_ENTER && _page == HomePage::GPS) {
       _task->toggleGPS();
@@ -722,6 +767,18 @@ void UITask::loop() {
     c = checkDisplayOn(KEY_RIGHT);
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     c = handleLongPress(KEY_RIGHT);
+  }
+  ev = joystick_up.check();
+  if (ev == BUTTON_EVENT_CLICK) {
+    c = checkDisplayOn(KEY_UP);
+  } else if (ev == BUTTON_EVENT_LONG_PRESS) {
+    c = handleLongPress(KEY_UP);
+  }
+  ev = joystick_down.check();
+  if (ev == BUTTON_EVENT_CLICK) {
+    c = checkDisplayOn(KEY_DOWN);
+  } else if (ev == BUTTON_EVENT_LONG_PRESS) {
+    c = handleLongPress(KEY_DOWN);
   }
   ev = back_btn.check();
   if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
